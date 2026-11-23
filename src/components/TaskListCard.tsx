@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { useState, useRef } from "react";
+import { motion, AnimatePresence, Reorder } from "motion/react";
 import type { Task } from "../types/pomo";
 
 interface TaskListCardProps {
@@ -14,6 +14,7 @@ interface TaskListCardProps {
     onStopTask: (task: Task) => void;
     onDeleteTask: (id: string) => void;
     onOpenDetailedModal: (initialTitle?: string) => void;
+    onReorderTasks?: (newTasks: Task[]) => void;
 }
 
 type PriorityFilter = "all" | "focus" | "flow" | "later";
@@ -29,11 +30,13 @@ export default function TaskListCard({
     onStopTask,
     onDeleteTask,
     onOpenDetailedModal,
+    onReorderTasks,
 }: TaskListCardProps) {
     const [quickInput, setQuickInput] = useState<string>("");
     const [filter, setFilter] = useState<PriorityFilter>("all");
     const [expandedTaskIds, setExpandedTaskIds] = useState<Record<string, boolean>>({});
     const [showCompleted, setShowCompleted] = useState<boolean>(false);
+    const isDraggingRef = useRef<boolean>(false);
 
     const toggleExpand = (taskId: string) => {
         setExpandedTaskIds((prev) => ({
@@ -82,11 +85,30 @@ export default function TaskListCard({
         return t.priority === filter;
     });
 
-    const sortedActiveTasks = [...filteredActiveTasks].sort((a, b) => {
-        if (a.priority === "focus" && b.priority !== "focus") return -1;
-        if (a.priority !== "focus" && b.priority === "focus") return 1;
-        return 0;
-    });
+    const handleReorderActive = (newFilteredOrder: Task[]) => {
+        if (!onReorderTasks) return;
+        const filteredIds = new Set(newFilteredOrder.map((t) => t.id));
+        let replacementIdx = 0;
+        const nextTasks = tasks.map((task) => {
+            if (!task.completed && filteredIds.has(task.id)) {
+                return newFilteredOrder[replacementIdx++];
+            }
+            return task;
+        });
+        onReorderTasks(nextTasks);
+    };
+
+    const handleReorderCompleted = (newCompletedOrder: Task[]) => {
+        if (!onReorderTasks) return;
+        let replacementIdx = 0;
+        const nextTasks = tasks.map((task) => {
+            if (task.completed) {
+                return newCompletedOrder[replacementIdx++];
+            }
+            return task;
+        });
+        onReorderTasks(nextTasks);
+    };
 
     return (
         <section
@@ -174,7 +196,7 @@ export default function TaskListCard({
             {/* Task List Scroll Container */}
             <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-1.5">
                 {/* ACTIVE TASKS SECTION */}
-                {sortedActiveTasks.length === 0 && completedTasks.length === 0 ? (
+                {filteredActiveTasks.length === 0 && completedTasks.length === 0 ? (
                     <div
                         className={`h-full flex items-center justify-center rounded-lg py-3 px-3 text-center border border-dashed ${isDark ? "border-white/10" : "border-black/10"
                             }`}
@@ -183,28 +205,47 @@ export default function TaskListCard({
                             No tasks scheduled yet. Add a task above or click "+" to begin.
                         </p>
                     </div>
-                ) : sortedActiveTasks.length === 0 ? (
+                ) : filteredActiveTasks.length === 0 ? (
                     <div className="py-2 text-center text-[10.5px] opacity-50 italic">
                         All active tasks finished for this filter.
                     </div>
                 ) : (
-                    <ul className="space-y-1">
+                    <Reorder.Group
+                        axis="y"
+                        values={filteredActiveTasks}
+                        onReorder={handleReorderActive}
+                        className="space-y-1"
+                    >
                         <AnimatePresence mode="popLayout">
-                            {sortedActiveTasks.map((task) => {
+                            {filteredActiveTasks.map((task) => {
                                 const isOngoing = activeTaskId === task.id;
                                 const hasSubtasks = Boolean(task.subtasks && task.subtasks.length > 0);
                                 const isExpanded = Boolean(expandedTaskIds[task.id]);
                                 const deadlineFormatted = formatDeadline(task.reminderDate, task.reminderTime);
 
                                 return (
-                                    <motion.li
+                                    <Reorder.Item
                                         key={task.id}
+                                        value={task}
                                         layout
                                         initial={{ opacity: 0, scale: 0.88, y: 12 }}
                                         animate={{ opacity: 1, scale: 1, y: 0 }}
                                         exit={{ opacity: 0, scale: 0.85, x: -20 }}
-                                        transition={{ type: "spring", stiffness: 380, damping: 22 }}
-                                        className={`rounded-lg transition border p-1.5 sm:p-2 ${isOngoing
+                                        whileDrag={{
+                                            scale: 1.02,
+                                            boxShadow: "0 10px 24px rgba(0, 0, 0, 0.15)",
+                                            zIndex: 30,
+                                        }}
+                                        onDragStart={() => {
+                                            isDraggingRef.current = true;
+                                        }}
+                                        onDragEnd={() => {
+                                            setTimeout(() => {
+                                                isDraggingRef.current = false;
+                                            }, 60);
+                                        }}
+                                        transition={{ type: "spring", stiffness: 380, damping: 26 }}
+                                        className={`relative rounded-lg transition-colors border p-1.5 sm:p-2 cursor-grab active:cursor-grabbing select-none ${isOngoing
                                                 ? isDark
                                                     ? "bg-[var(--theme-active-dark,#162720)] border-[var(--theme-accent,#adf1dc)]/70 ring-1 ring-[var(--theme-accent,#adf1dc)]/50"
                                                     : "bg-[var(--theme-active-light,#e5f8ee)] border-[var(--theme-accent,#adf1dc)] ring-1 ring-[var(--theme-accent,#adf1dc)]/60"
@@ -214,14 +255,39 @@ export default function TaskListCard({
                                             }`}
                                     >
                                         <div
-                                            onClick={() => hasSubtasks && toggleExpand(task.id)}
-                                            className={`flex items-center justify-between gap-2 ${hasSubtasks ? "cursor-pointer" : ""
-                                                }`}
+                                            onClick={() => {
+                                                if (!isDraggingRef.current && hasSubtasks) {
+                                                    toggleExpand(task.id);
+                                                }
+                                            }}
+                                            className="flex items-center justify-between gap-2"
                                         >
-                                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                                            <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                                {/* Drag Grip Indicator */}
+                                                <span
+                                                    title="Drag to reorder"
+                                                    aria-hidden="true"
+                                                    className="opacity-35 hover:opacity-75 transition-opacity flex-shrink-0 flex items-center justify-center text-current"
+                                                >
+                                                    <svg
+                                                        width="10"
+                                                        height="14"
+                                                        viewBox="0 0 10 14"
+                                                        fill="currentColor"
+                                                    >
+                                                        <circle cx="3" cy="3" r="1.2" />
+                                                        <circle cx="7" cy="3" r="1.2" />
+                                                        <circle cx="3" cy="7" r="1.2" />
+                                                        <circle cx="7" cy="7" r="1.2" />
+                                                        <circle cx="3" cy="11" r="1.2" />
+                                                        <circle cx="7" cy="11" r="1.2" />
+                                                    </svg>
+                                                </span>
+
                                                 {/* Checkbox */}
                                                 <button
                                                     type="button"
+                                                    onPointerDown={(e) => e.stopPropagation()}
                                                     onClick={(e) => {
                                                         e.stopPropagation();
                                                         onToggleTask(task.id);
@@ -276,7 +342,10 @@ export default function TaskListCard({
                                             </div>
 
                                             {/* Actions */}
-                                            <div className="flex items-center gap-1 flex-shrink-0">
+                                            <div
+                                                onPointerDown={(e) => e.stopPropagation()}
+                                                className="flex items-center gap-1 flex-shrink-0"
+                                            >
                                                 {task.priority === "focus" && (
                                                     <span className="px-1.5 py-0.5 rounded-full bg-[#ffdade] text-[#874e58] text-[8px] uppercase font-bold tracking-wider">
                                                         Priority
@@ -357,6 +426,7 @@ export default function TaskListCard({
                                                     animate={{ height: "auto", opacity: 1 }}
                                                     exit={{ height: 0, opacity: 0 }}
                                                     transition={{ duration: 0.22, ease: "easeOut" }}
+                                                    onPointerDown={(e) => e.stopPropagation()}
                                                     className="overflow-hidden mt-1.5 pt-1 border-t border-black/5 dark:border-white/5 pl-2 ml-1.5 border-l-2 border-[var(--theme-accent,#adf1dc)]/50 space-y-0.5"
                                                 >
                                                     {task.subtasks.map((subtask) => (
@@ -393,11 +463,11 @@ export default function TaskListCard({
                                                 </motion.div>
                                             )}
                                         </AnimatePresence>
-                                    </motion.li>
+                                    </Reorder.Item>
                                 );
                             })}
                         </AnimatePresence>
-                    </ul>
+                    </Reorder.Group>
                 )}
 
                 {/* COMPLETED TASKS SECTION */}
@@ -430,24 +500,57 @@ export default function TaskListCard({
                                     transition={{ duration: 0.22, ease: "easeOut" }}
                                     className="overflow-hidden"
                                 >
-                                    <ul className="space-y-1 mt-1">
+                                    <Reorder.Group
+                                        axis="y"
+                                        values={completedTasks}
+                                        onReorder={handleReorderCompleted}
+                                        className="space-y-1 mt-1"
+                                    >
                                         <AnimatePresence mode="popLayout">
                                             {completedTasks.map((task) => (
-                                                <motion.li
+                                                <Reorder.Item
                                                     key={task.id}
+                                                    value={task}
                                                     layout
                                                     initial={{ opacity: 0, scale: 0.88, y: 8 }}
                                                     animate={{ opacity: 1, scale: 1, y: 0 }}
                                                     exit={{ opacity: 0, scale: 0.85, x: -20 }}
-                                                    transition={{ type: "spring", stiffness: 380, damping: 22 }}
-                                                    className={`flex items-center justify-between p-1.5 rounded-lg border transition ${isDark
+                                                    whileDrag={{
+                                                        scale: 1.02,
+                                                        boxShadow: "0 10px 24px rgba(0, 0, 0, 0.15)",
+                                                        zIndex: 30,
+                                                    }}
+                                                    transition={{ type: "spring", stiffness: 380, damping: 26 }}
+                                                    className={`relative flex items-center justify-between p-1.5 rounded-lg border transition-colors cursor-grab active:cursor-grabbing select-none ${isDark
                                                             ? "bg-[var(--theme-subtle-dark,#161b1a)]/60 border-white/5 text-zinc-400"
                                                             : "bg-[var(--theme-subtle-light,#ebf6ef)]/50 border-black/5 text-zinc-600"
                                                         }`}
                                                 >
-                                                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                                                    <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                                        {/* Drag Grip Indicator */}
+                                                        <span
+                                                            title="Drag to reorder"
+                                                            aria-hidden="true"
+                                                            className="opacity-35 hover:opacity-75 transition-opacity flex-shrink-0 flex items-center justify-center text-current"
+                                                        >
+                                                            <svg
+                                                                width="10"
+                                                                height="14"
+                                                                viewBox="0 0 10 14"
+                                                                fill="currentColor"
+                                                            >
+                                                                <circle cx="3" cy="3" r="1.2" />
+                                                                <circle cx="7" cy="3" r="1.2" />
+                                                                <circle cx="3" cy="7" r="1.2" />
+                                                                <circle cx="7" cy="7" r="1.2" />
+                                                                <circle cx="3" cy="11" r="1.2" />
+                                                                <circle cx="7" cy="11" r="1.2" />
+                                                            </svg>
+                                                        </span>
+
                                                         <button
                                                             type="button"
+                                                            onPointerDown={(e) => e.stopPropagation()}
                                                             onClick={() => onToggleTask(task.id)}
                                                             title="Click to restore to active tasks"
                                                             className="w-4 h-4 rounded-full bg-[var(--theme-accent,#adf1dc)] text-[#002019] flex items-center justify-center flex-shrink-0 cursor-pointer hover:opacity-80 transition"
@@ -463,7 +566,10 @@ export default function TaskListCard({
                                                         </span>
                                                     </div>
 
-                                                    <div className="flex items-center gap-1 flex-shrink-0">
+                                                    <div
+                                                        onPointerDown={(e) => e.stopPropagation()}
+                                                        className="flex items-center gap-1 flex-shrink-0"
+                                                    >
                                                         <button
                                                             type="button"
                                                             onClick={() => onToggleTask(task.id)}
@@ -481,10 +587,10 @@ export default function TaskListCard({
                                                             <img src="/close.png" alt="Delete" className="w-4.5 h-4.5 sm:w-5 sm:h-5 object-contain" />
                                                         </button>
                                                     </div>
-                                                </motion.li>
+                                                </Reorder.Item>
                                             ))}
                                         </AnimatePresence>
-                                    </ul>
+                                    </Reorder.Group>
                                 </motion.div>
                             )}
                         </AnimatePresence>

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { type TimerMode, TIMER_CONFIGS } from "../types/pomo";
 import { timerAudio } from "./timer/timerAudio";
@@ -46,13 +46,18 @@ export default function TimerCard({
   const [timesUpModalTitle, setTimesUpModalTitle] = useState<string>("Time's up!");
   const [timesUpModalSubtitle, setTimesUpModalSubtitle] = useState<string>("");
 
+  // Wall-clock deadline reference so background tabs never lag behind real time
+  const endTimeRef = useRef<number | null>(null);
+
   // Start task signal
   useEffect(() => {
     if (startTimerSignal > 0) {
+      const dur = TIMER_CONFIGS.focus.duration;
+      endTimeRef.current = Date.now() + dur * 1000;
       setMode("focus");
-      setTimeLeft(TIMER_CONFIGS.focus.duration);
-      setSessionTotalDuration(TIMER_CONFIGS.focus.duration);
-      setCustomDuration(TIMER_CONFIGS.focus.duration);
+      setTimeLeft(dur);
+      setSessionTotalDuration(dur);
+      setCustomDuration(dur);
       setHasStarted(true);
       setIsRunning(true);
     }
@@ -61,6 +66,7 @@ export default function TimerCard({
   // Stop task signal
   useEffect(() => {
     if (stopTimerSignal > 0) {
+      endTimeRef.current = null;
       setIsRunning(false);
       setHasStarted(false);
       setMode("focus");
@@ -92,9 +98,13 @@ export default function TimerCard({
   const handleCloseTimesUp = () => {
     timerAudio.stopAlarmSound();
     setIsTimesUpOpen(false);
+    endTimeRef.current = Date.now() + timeLeft * 1000;
+    setHasStarted(true);
+    setIsRunning(true);
   };
 
   const switchTimerMode = (newMode: TimerMode) => {
+    endTimeRef.current = null;
     setIsRunning(false);
     setHasStarted(false);
     setMode(newMode);
@@ -109,6 +119,7 @@ export default function TimerCard({
   };
 
   const handleNextSession = () => {
+    endTimeRef.current = null;
     setIsRunning(false);
     setHasStarted(false);
 
@@ -120,14 +131,70 @@ export default function TimerCard({
     }
   };
 
+  // Wall-clock accurate countdown using an unthrottled Web Worker + visibility sync
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | null = null;
+    if (!isRunning) {
+      endTimeRef.current = null;
+      return;
+    }
 
-    if (isRunning && timeLeft > 0) {
-      interval = setInterval(() => {
-        setTimeLeft((prev) => prev - 1);
-      }, 1000);
-    } else if (timeLeft === 0 && isRunning) {
+    if (timeLeft <= 0) {
+      return;
+    }
+
+    if (endTimeRef.current === null) {
+      endTimeRef.current = Date.now() + timeLeft * 1000;
+    }
+
+    const syncRemainingTime = () => {
+      if (endTimeRef.current === null) return;
+      const remainingMs = endTimeRef.current - Date.now();
+      const nextSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
+      setTimeLeft((prev) => (prev !== nextSeconds ? nextSeconds : prev));
+    };
+
+    let worker: Worker | null = null;
+    let workerUrl: string | null = null;
+    let fallbackInterval: ReturnType<typeof setInterval> | null = null;
+
+    try {
+      const blob = new Blob(
+        ["setInterval(function() { postMessage('tick'); }, 250);"],
+        { type: "application/javascript" }
+      );
+      workerUrl = URL.createObjectURL(blob);
+      worker = new Worker(workerUrl);
+      worker.onmessage = syncRemainingTime;
+    } catch {
+      fallbackInterval = setInterval(syncRemainingTime, 250);
+    }
+
+    const handleVisibilityOrFocus = () => {
+      syncRemainingTime();
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
+    window.addEventListener("focus", handleVisibilityOrFocus);
+
+    return () => {
+      if (worker) {
+        worker.terminate();
+      }
+      if (workerUrl) {
+        URL.revokeObjectURL(workerUrl);
+      }
+      if (fallbackInterval) {
+        clearInterval(fallbackInterval);
+      }
+      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
+      window.removeEventListener("focus", handleVisibilityOrFocus);
+    };
+  }, [isRunning]);
+
+  // Handle countdown completion at 00:00
+  useEffect(() => {
+    if (timeLeft === 0 && isRunning) {
+      endTimeRef.current = null;
       setIsRunning(false);
       setHasStarted(false);
       onTimerFinish?.();
@@ -164,13 +231,10 @@ export default function TimerCard({
 
       setIsTimesUpOpen(true);
     }
-
-    return () => {
-      if (interval) clearInterval(interval);
-    };
   }, [isRunning, timeLeft, mode, completedSessions, targetSessions, activeTaskTitle]);
 
   const handleResetTimer = () => {
+    endTimeRef.current = null;
     setIsRunning(false);
     setHasStarted(false);
     if (mode === "custom") {
@@ -184,6 +248,7 @@ export default function TimerCard({
   };
 
   const handleApplyManualTimer = (total: number) => {
+    endTimeRef.current = null;
     setHasStarted(false);
     if (total > 25 * 60) {
       const calculatedSessions = Math.max(2, Math.round(total / 1800));
@@ -205,6 +270,9 @@ export default function TimerCard({
   const adjustTime = (seconds: number) => {
     setTimeLeft((prev) => {
       const nextTime = Math.max(0, prev + seconds);
+      if (isRunning && endTimeRef.current !== null) {
+        endTimeRef.current = Date.now() + nextTime * 1000;
+      }
       if (!hasStarted) {
         setSessionTotalDuration(nextTime);
         setCustomDuration(nextTime);

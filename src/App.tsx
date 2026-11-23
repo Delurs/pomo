@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { motion, AnimatePresence } from "motion/react";
 import {
   BrowserRouter,
   Routes,
@@ -9,6 +10,10 @@ import {
 } from "react-router";
 import { supabase } from "./lib/supabaseClient";
 import type { Task } from "./types/pomo";
+import {
+  modalBackdropVariants,
+  modalDialogVariants,
+} from "./components/ui/FluidAnimations";
 import Header from "./components/Header";
 import TimerCard from "./components/TimerCard";
 import TaskListCard from "./components/TaskListCard";
@@ -84,6 +89,7 @@ function AppRoutes() {
   const [modalInitialTitle, setModalInitialTitle] = useState<string>("");
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [isProfileOpen, setIsProfileOpen] = useState<boolean>(false);
+  const [pendingSwitchTask, setPendingSwitchTask] = useState<Task | null>(null);
 
   // Reset theme to default green and clear guest tasks when exiting /app
   useEffect(() => {
@@ -173,6 +179,25 @@ function AppRoutes() {
         reminderTime: row.reminder_time || undefined,
         notified: Boolean(row.notified),
       }));
+
+      try {
+        const savedOrderRaw = localStorage.getItem(`pomo_task_order_${uid}`);
+        if (savedOrderRaw) {
+          const savedOrder: string[] = JSON.parse(savedOrderRaw);
+          const orderMap = new Map(savedOrder.map((id, index) => [id, index]));
+          formattedTasks.sort((a, b) => {
+            const indexA = orderMap.has(a.id) ? orderMap.get(a.id)! : -1;
+            const indexB = orderMap.has(b.id) ? orderMap.get(b.id)! : -1;
+            if (indexA === -1 && indexB === -1) return 0;
+            if (indexA === -1) return -1;
+            if (indexB === -1) return 1;
+            return indexA - indexB;
+          });
+        }
+      } catch {
+        // Ignore malformed localStorage order
+      }
+
       setTasks(formattedTasks);
     }
   }, []);
@@ -299,11 +324,25 @@ function AppRoutes() {
     }
   };
 
-  const handleStartTask = (task: Task) => {
+  const activateTask = (task: Task) => {
     setActiveTaskId(task.id);
     setTargetSessions(task.sprouts || 1);
     setTaskCompletedSessions(0);
     setStartTimerSignal((prev) => prev + 1);
+  };
+
+  const handleStartTask = (task: Task) => {
+    if (activeTaskId && activeTaskId !== task.id) {
+      setPendingSwitchTask(task);
+      return;
+    }
+    activateTask(task);
+  };
+
+  const handleConfirmSwitchTask = () => {
+    if (!pendingSwitchTask) return;
+    activateTask(pendingSwitchTask);
+    setPendingSwitchTask(null);
   };
 
   const handleStopTask = (_task: Task) => {
@@ -371,7 +410,16 @@ function AppRoutes() {
   };
 
   const handleDeleteTask = async (taskId: string) => {
-    setTasks((prev) => prev.filter((t) => t.id !== taskId));
+    setTasks((prev) => {
+      const next = prev.filter((t) => t.id !== taskId);
+      if (userId && userId !== "guest") {
+        localStorage.setItem(
+          `pomo_task_order_${userId}`,
+          JSON.stringify(next.map((t) => t.id))
+        );
+      }
+      return next;
+    });
     if (activeTaskId === taskId) {
       setActiveTaskId(null);
       setTaskCompletedSessions(0);
@@ -387,6 +435,16 @@ function AppRoutes() {
         .eq("user_id", userId);
 
       if (error) console.error("SUPABASE TASK DELETE FAILED:", error.message);
+    }
+  };
+
+  const handleReorderTasks = (reorderedTasks: Task[]) => {
+    setTasks(reorderedTasks);
+    if (userId && userId !== "guest") {
+      localStorage.setItem(
+        `pomo_task_order_${userId}`,
+        JSON.stringify(reorderedTasks.map((t) => t.id))
+      );
     }
   };
 
@@ -496,6 +554,7 @@ function AppRoutes() {
               onStopTask={handleStopTask}
               onDeleteTask={handleDeleteTask}
               onOpenDetailedModal={handleOpenTaskModal}
+              onReorderTasks={handleReorderTasks}
             />
 
             <MusicPlayerCard
@@ -530,6 +589,81 @@ function AppRoutes() {
         onLogout={handleLogout}
         isGuest={isGuestUser}
       />
+
+      {/* Switch Ongoing Task Validation Modal */}
+      <AnimatePresence>
+        {pendingSwitchTask && (
+          <motion.div
+            variants={modalBackdropVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            onClick={() => setPendingSwitchTask(null)}
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <motion.div
+              variants={modalDialogVariants}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full max-w-sm rounded-3xl p-6 sm:p-7 border shadow-2xl relative text-center flex flex-col items-center transition-colors ${
+                isDark
+                  ? "bg-[var(--theme-card-dark,#1f2725)] border-white/10 text-[#e8f3ec]"
+                  : "bg-[var(--theme-card-light,#ffffff)] border-black/5 text-[#141e19]"
+              }`}
+            >
+              <motion.div
+                initial={{ scale: 0.7, rotate: -10 }}
+                animate={{ scale: 1, rotate: 0 }}
+                transition={{ type: "spring", stiffness: 450, damping: 16 }}
+                className="w-16 h-16 rounded-2xl bg-[var(--theme-accent,#adf1dc)]/20 flex items-center justify-center p-2 mb-4"
+              >
+                <img
+                  src="/logo.png"
+                  alt="Pomodoro Tortoise"
+                  className="w-full h-full object-contain drop-shadow-sm"
+                />
+              </motion.div>
+
+              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight mb-2">
+                Switch Ongoing Task?
+              </h2>
+
+              <p className="text-xs sm:text-sm opacity-75 mb-6 leading-relaxed">
+                Are you sure you want to switch task? Your progress from this
+                task will restart. This helps you focus on a task one at a time.
+              </p>
+
+              <div className="w-full grid grid-cols-2 gap-2.5">
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={() => setPendingSwitchTask(null)}
+                  className={`h-11 rounded-2xl font-bold text-xs sm:text-sm border flex items-center justify-center transition cursor-pointer select-none ${
+                    isDark
+                      ? "bg-[var(--theme-subtle-dark,#161b1a)] border-white/10 text-[#e8f3ec] hover:bg-white/10"
+                      : "bg-[var(--theme-subtle-light,#ebf6ef)] border-black/10 text-[#141e19] hover:bg-[var(--theme-hover-light,#dfeee5)]"
+                  }`}
+                >
+                  Cancel
+                </motion.button>
+
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={handleConfirmSwitchTask}
+                  className="h-11 rounded-2xl bg-[var(--theme-accent,#adf1dc)] text-[#002019] font-bold text-xs sm:text-sm flex items-center justify-center transition shadow-md shadow-[var(--theme-accent,#adf1dc)]/25 cursor-pointer select-none"
+                >
+                  Continue
+                </motion.button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Minimal Relaxed Footer */}
       <footer className="w-full py-2.5 text-center text-xs opacity-50 flex-shrink-0 flex items-center justify-center gap-2">
