@@ -16,5 +16,12 @@ const supabaseUrl = rawUrl
 
 export const supabase = createClient(
   supabaseUrl,
-  supabaseAnonKey || "placeholder-anon-key"
+  supabaseAnonKey || "placeholder-anon-key",
+  {
+    auth: {
+      storage: typeof window !== "undefined" ? window.sessionStorage : undefined,
+      persistSession: true,
+      autoRefreshToken: true,
+    },
+  }
 );

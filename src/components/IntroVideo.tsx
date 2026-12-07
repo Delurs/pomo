@@ -68,16 +68,16 @@ export default function IntroVideo({ onComplete }: IntroVideoProps) {
                             <div className="absolute -inset-4 rounded-full bg-[#adf1dc]/20 blur-xl animate-pulse" />
                             <img
                                 src="/logo.png"
-                                alt="Pomodoro Tortoise Logo"
+                                alt="Pomocia Logo"
                                 className="relative w-24 h-24 sm:w-28 sm:h-28 object-contain drop-shadow-xl"
                             />
                         </div>
 
                         {/* App Brand */}
                         <img
-                            src="/logo-name.png"
-                            alt="Pomodoro Tortoise"
-                            className="h-8 sm:h-10 object-contain mb-4 brightness-[2] contrast-125"
+                            src="/logo-name.png?v=2"
+                            alt="Pomocia"
+                            className="h-8 sm:h-10 object-contain mb-4 brightness-0 invert"
                         />
 
                         <p className="text-sm sm:text-base text-[#adf1dc] font-medium tracking-wide mb-8 opacity-90">

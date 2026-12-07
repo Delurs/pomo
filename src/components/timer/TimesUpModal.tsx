@@ -48,7 +48,7 @@ export default function TimesUpModal({
             >
               <img
                 src="/logo.png"
-                alt="Pomodoro Logo"
+                alt="Pomocia Logo"
                 className="w-full h-full object-contain drop-shadow-sm"
               />
             </motion.div>

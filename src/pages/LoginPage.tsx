@@ -9,12 +9,14 @@ export interface LoginPageProps {
   isDark: boolean;
   setIsDark: (val: boolean) => void;
   onLogin: (userName: string, userId: string) => void;
+  onEnterGuest: () => void;
   isAuthenticated?: boolean;
 }
 
 export default function LoginPage({
   isDark,
   onLogin,
+  onEnterGuest,
   isAuthenticated = false,
 }: LoginPageProps) {
   const navigate = useNavigate();
@@ -116,8 +118,7 @@ export default function LoginPage({
   };
 
   const handleGuestMode = () => {
-    onLogin("Mindful Guest", "guest");
-    navigate("/app");
+    onEnterGuest();
   };
 
   const floatingInputClass = `peer w-full h-11 rounded-xl px-3.5 pt-4 pb-1 text-xs border focus:outline-none focus:ring-2 focus:ring-[var(--theme-accent,#ADF1DC)] focus:border-[var(--theme-accent,#ADF1DC)] transition-all placeholder-transparent ${
@@ -165,7 +166,7 @@ export default function LoginPage({
           <div className="text-center mb-4">
             <img
               src="/logo.png"
-              alt="Pomodoro Tortoise Mascot"
+              alt="Pomocia Mascot"
               className="w-14 h-14 mx-auto object-contain mb-2 animate-fade-in drop-shadow-md"
             />
             <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">

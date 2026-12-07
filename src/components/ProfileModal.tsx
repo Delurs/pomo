@@ -418,7 +418,7 @@ export default function ProfileModal({
             <span className="material-symbols-outlined text-[17px] text-[var(--theme-deep,#256959)] dark:text-[var(--theme-accent,#adf1dc)]">
               feedback
             </span>
-            <span>Have thoughts or suggestions? Help us improve Pomo.</span>
+            <span>Have thoughts or suggestions? Help us improve Pomocia.</span>
           </div>
 
           <a

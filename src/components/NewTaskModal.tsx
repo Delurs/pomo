@@ -232,7 +232,7 @@ export default function NewTaskModal({
                     {/* Pomo Sessions */}
                     <div>
                         <div className="flex justify-between items-center mb-1.5">
-                            <label className="text-xs font-bold">Pomo Sessions</label>
+                            <label className="text-xs font-bold">Pomocia Sessions</label>
                             <span className="text-[11px] font-semibold text-[var(--theme-deep,#256959)] dark:text-[var(--theme-accent,#adf1dc)]">
                                 {taskSprouts * 25} mins focus
                             </span>

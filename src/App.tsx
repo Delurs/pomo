@@ -66,7 +66,9 @@ function AppRoutes() {
   }, [colorTheme]);
 
   // AUTH STATE
+  const [isAuthChecking, setIsAuthChecking] = useState<boolean>(true);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
+  const [isGuestSession, setIsGuestSession] = useState<boolean>(false);
   const [userId, setUserId] = useState<string | null>("guest");
   const [_userName, setUserName] = useState<string>("Mindful Guest");
   const [isPasswordRecovery, setIsPasswordRecovery] = useState<boolean>(() => {
@@ -91,11 +93,12 @@ function AppRoutes() {
   const [isProfileOpen, setIsProfileOpen] = useState<boolean>(false);
   const [pendingSwitchTask, setPendingSwitchTask] = useState<Task | null>(null);
 
-  // Reset theme to default green and clear guest tasks when exiting /app
+  // Reset theme to default green and clear guest session/tasks when exiting /app
   useEffect(() => {
     if (location.pathname !== "/app") {
       setColorTheme("green");
       setIsDark(false);
+      setIsGuestSession(false);
       if (!isAuthenticated || userId === "guest") {
         setTasks([]);
         setActiveTaskId(null);
@@ -107,9 +110,13 @@ function AppRoutes() {
 
   // 1. SUPABASE SESSION LISTENER
   useEffect(() => {
+    let isMounted = true;
+
     supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!isMounted) return;
       if (session) {
         setIsAuthenticated(true);
+        setIsGuestSession(false);
         setUserId(session.user.id);
         const name = session.user.user_metadata?.username || "Mindful Sprout";
         setUserName(name);
@@ -119,7 +126,10 @@ function AppRoutes() {
         setIsAuthenticated(false);
         setUserId("guest");
         setUserName("Mindful Guest");
+        localStorage.removeItem("pomo_user_name");
+        localStorage.removeItem("pomo_user_id");
       }
+      setIsAuthChecking(false);
     });
 
     const {
@@ -130,6 +140,7 @@ function AppRoutes() {
       }
       if (session) {
         setIsAuthenticated(true);
+        setIsGuestSession(false);
         setUserId(session.user.id);
         const name = session.user.user_metadata?.username || "Mindful Sprout";
         setUserName(name);
@@ -139,16 +150,22 @@ function AppRoutes() {
         setIsAuthenticated(false);
         setUserId("guest");
         setUserName("Mindful Guest");
+        localStorage.removeItem("pomo_user_name");
+        localStorage.removeItem("pomo_user_id");
         setTasks([]);
       }
+      setIsAuthChecking(false);
     });
 
-    return () => subscription.unsubscribe();
+    return () => {
+      isMounted = false;
+      subscription.unsubscribe();
+    };
   }, []);
 
   // 2. FETCH TASKS ON LOGIN / USER CHANGE
-  const fetchTasks = useCallback(async (uid: string) => {
-    if (!uid || uid === "guest") {
+  const fetchTasks = useCallback(async (uid: string, guestMode: boolean) => {
+    if (guestMode || !uid || uid === "guest") {
       setTasks([]);
       return;
     }
@@ -203,8 +220,8 @@ function AppRoutes() {
   }, []);
 
   useEffect(() => {
-    fetchTasks(userId || "guest");
-  }, [userId, fetchTasks]);
+    fetchTasks(userId || "guest", isGuestSession || !isAuthenticated);
+  }, [userId, isGuestSession, isAuthenticated, fetchTasks]);
 
   const handleLogin = (name: string, id: string) => {
     setUserName(name);
@@ -214,11 +231,35 @@ function AppRoutes() {
       localStorage.removeItem("pomo_user_id");
       setTasks([]);
       setIsAuthenticated(false);
+      setIsGuestSession(true);
     } else {
       localStorage.setItem("pomo_user_name", name);
       localStorage.setItem("pomo_user_id", id);
       setIsAuthenticated(true);
+      setIsGuestSession(false);
     }
+  };
+
+  const handleEnterGuest = async () => {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    if (session) {
+      await supabase.auth.signOut();
+    }
+    localStorage.removeItem("pomo_user_name");
+    localStorage.removeItem("pomo_user_id");
+    localStorage.removeItem("pomo_guest_tasks");
+    setIsAuthenticated(false);
+    setIsGuestSession(true);
+    setUserId("guest");
+    setUserName("Mindful Guest");
+    setTasks([]);
+    setActiveTaskId(null);
+    setTaskCompletedSessions(0);
+    setTotalSessions(0);
+    setTargetSessions(1);
+    navigate("/app");
   };
 
   const handleLogout = async () => {
@@ -235,6 +276,7 @@ function AppRoutes() {
     setColorTheme("green");
     setIsDark(false);
     setIsAuthenticated(false);
+    setIsGuestSession(false);
     setUserId("guest");
     setUserName("Mindful Guest");
     setTasks([]);
@@ -621,7 +663,7 @@ function AppRoutes() {
               >
                 <img
                   src="/logo.png"
-                  alt="Pomodoro Tortoise"
+                  alt="Pomocia"
                   className="w-full h-full object-contain drop-shadow-sm"
                 />
               </motion.div>
@@ -669,15 +711,39 @@ function AppRoutes() {
       <footer className="w-full py-2.5 text-center text-xs opacity-50 flex-shrink-0 flex items-center justify-center gap-2">
         <img src="/logo.png" alt="Logo" className="w-5 h-5 object-contain" />
         <img
-          src="/logo-name.png"
-          alt="Pomodoro Tortoise"
+          src="/logo-name.png?v=2"
+          alt="Pomocia"
           className={`h-4 object-contain opacity-80 ${
-            isDark ? "brightness-[2] contrast-125" : ""
+            isDark ? "brightness-0 invert" : ""
           }`}
         />
         <span> Crafted for quiet minds</span>
       </footer>
     </div>
+  );
+
+  const protectedWorkspaceElement = isAuthChecking && !isGuestSession ? (
+    <div
+      style={{
+        backgroundColor: isDark ? currentTheme.bgDark : currentTheme.bgLight,
+      }}
+      className="min-h-screen flex items-center justify-center"
+    >
+      <div className="flex flex-col items-center gap-3 opacity-75">
+        <img
+          src="/logo.png"
+          alt="Pomocia"
+          className="w-14 h-14 object-contain animate-pulse"
+        />
+        <span className="text-xs font-semibold tracking-wide">
+          Verifying session...
+        </span>
+      </div>
+    </div>
+  ) : isAuthenticated || isGuestSession ? (
+    workspaceElement
+  ) : (
+    <Navigate to="/login" replace />
   );
 
   return (
@@ -689,6 +755,7 @@ function AppRoutes() {
             isDark={isDark}
             setIsDark={setIsDark}
             isAuthenticated={isAuthenticated}
+            onEnterGuest={handleEnterGuest}
           />
         }
       />
@@ -699,6 +766,7 @@ function AppRoutes() {
             isDark={isDark}
             setIsDark={setIsDark}
             onLogin={handleLogin}
+            onEnterGuest={handleEnterGuest}
             isAuthenticated={isAuthenticated}
           />
         }
@@ -710,11 +778,12 @@ function AppRoutes() {
             isDark={isDark}
             setIsDark={setIsDark}
             onLogin={handleLogin}
+            onEnterGuest={handleEnterGuest}
             isAuthenticated={isAuthenticated}
           />
         }
       />
-      <Route path="/app" element={workspaceElement} />
+      <Route path="/app" element={protectedWorkspaceElement} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

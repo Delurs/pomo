@@ -116,16 +116,16 @@ export default function AuthShowcase({ isDark }: AuthShowcaseProps) {
       <div className="relative z-10 flex flex-col items-center text-center px-8">
         <motion.img
           src="/logo.png"
-          alt="Pomodoro Tortoise"
+          alt="Pomocia"
           animate={{ y: [0, -8, 0] }}
           transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
           className="w-64 xl:w-80 max-h-[42vh] object-contain drop-shadow-2xl"
         />
         <img
-          src="/logo-name.png"
-          alt="Pomodoro Tortoise"
+          src="/logo-name.png?v=2"
+          alt="Pomocia"
           className={`h-8 xl:h-10 mt-4 object-contain ${
-            isDark ? "brightness-[2.2] contrast-125" : ""
+            isDark ? "brightness-0 invert" : ""
           }`}
         />
         <p

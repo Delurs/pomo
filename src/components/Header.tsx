@@ -80,14 +80,14 @@ export default function Header({
                     >
                         <img
                             src="/logo.png"
-                            alt="Pomodoro Tortoise Logo"
+                            alt="Pomocia Logo"
                             className="w-7 h-7 sm:w-11 sm:h-11 object-contain drop-shadow-sm flex-shrink-0 transition-transform"
                         />
                         <img
-                            src="/logo-name.png"
-                            alt="Pomodoro Tortoise"
+                            src="/logo-name.png?v=2"
+                            alt="Pomocia"
                             className={`h-3.5 min-[390px]:h-4 sm:h-6 w-auto max-w-[96px] min-[390px]:max-w-[120px] sm:max-w-none object-contain transition-all ${
-                                isDark ? "brightness-[2.2] contrast-125" : ""
+                                isDark ? "brightness-0 invert" : ""
                             }`}
                         />
                     </motion.div>

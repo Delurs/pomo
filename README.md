@@ -1,4 +1,4 @@
-# 🐢 Pomodoro Tortoise — Mindful Productivity Sanctuary
+# 🐢 Pomocia — Mindful Productivity Sanctuary
 
 > A calm, single-screen Pomodoro focus timer, task manager, and ambient study beats sanctuary built with **React 19**, **TypeScript**, **Tailwind CSS**, and **Supabase (PostgreSQL with Row-Level Security)**.
 
@@ -10,7 +10,7 @@
 
 ## 🌿 Executive Summary
 
-**Pomodoro Tortoise** is an intentional, distraction-free productivity web application designed to encourage steady focus and reduce digital fatigue. Built with a modular React architecture and custom pastel aesthetic themes, it blends ritual-based time management with persistent cloud task tracking and ambient media playback.
+**Pomocia** is an intentional, distraction-free productivity web application designed to encourage steady focus and reduce digital fatigue. Built with a modular React architecture and custom pastel aesthetic themes, it blends ritual-based time management with persistent cloud task tracking and ambient media playback.
 
 Live Production URL: [https://pomodoro-tortoise.vercel.app](https://pomodoro-tortoise.vercel.app)
 
@@ -28,7 +28,7 @@ https://github.com/user-attachments/assets/d33f2f73-e6d4-405d-b037-99c7ed85494c
 - **Preset Focus Rhythms:** 25m Focus Ritual, 5m Short Break, and 15m Long Break recharge periods.
 - **Granular Custom Timer:** Interactive modal supporting manual hours, minutes, and seconds configuration.
 - **Live SVG Countdown Dial:** Real-time animated circular progress ring with adaptive timing adjustments (`+15s` / `-15s`).
-- **Dynamic Tab Sync:** Browser tab dynamically updates with active session status: `(24:59) Pomodoro Tortoise`.
+- **Dynamic Tab Sync:** Browser tab dynamically updates with active session status: `(24:59) Pomocia`.
 - **Dual Alarm Engine:** Looping audio alert with an automated Web Audio API fallback synthesizer chime.
 
 ### 📋 Stepping Stone Tasks

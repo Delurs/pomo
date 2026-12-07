@@ -86,12 +86,12 @@ export default function TimerCard({
   // Monitor timer progress from browser tab title
   useEffect(() => {
     if (isRunning) {
-      document.title = `(${formatDisplayTime(timeLeft)}) Pomodoro Tortoise`;
+      document.title = `(${formatDisplayTime(timeLeft)}) Pomocia`;
     } else {
-      document.title = "Pomodoro Tortoise";
+      document.title = "Pomocia";
     }
     return () => {
-      document.title = "Pomodoro Tortoise";
+      document.title = "Pomocia";
     };
   }, [isRunning, timeLeft]);
 
