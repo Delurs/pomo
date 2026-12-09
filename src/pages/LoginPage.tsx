@@ -21,7 +21,7 @@ export default function LoginPage({
 }: LoginPageProps) {
   const navigate = useNavigate();
 
-  const [mode, setMode] = useState<"signin" | "forgot">("signin");
+  const [mode, setMode] = useState<"signin" | "forgot" | "forgot_waiting" | "forgot_done">("signin");
 
   // Sign In state
   const [email, setEmail] = useState("");
@@ -30,6 +30,8 @@ export default function LoginPage({
 
   // Forgot password state
   const [forgotEmail, setForgotEmail] = useState("");
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const [resetLinkOpenedInOtherTab, setResetLinkOpenedInOtherTab] = useState(false);
 
   // Feedback & loading
   const [errorMsg, setErrorMsg] = useState("");
@@ -42,6 +44,59 @@ export default function LoginPage({
       navigate("/app", { replace: true });
     }
   }, [isAuthenticated, navigate]);
+
+  // Resend cooldown countdown timer
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
+
+  // Cross-tab listener: updates waiting screen when user opens/completes the reset link in another tab
+  useEffect(() => {
+    if (mode !== "forgot_waiting") return;
+
+    const handleResetEvent = (status: string) => {
+      if (status === "opened") {
+        setResetLinkOpenedInOtherTab(true);
+      } else if (status === "completed") {
+        setResetLinkOpenedInOtherTab(false);
+        setMode("forgot_done");
+        setErrorMsg("");
+        setSuccessMsg("Your password has been updated! You can now sign in.");
+      }
+    };
+
+    let channel: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== "undefined") {
+      channel = new BroadcastChannel("pomocia_password_reset");
+      channel.onmessage = (event) => {
+        if (event.data?.status) {
+          handleResetEvent(event.data.status);
+        }
+      };
+    }
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === "pomocia_password_reset_event" && e.newValue) {
+        try {
+          const parsed = JSON.parse(e.newValue);
+          if (parsed?.status) handleResetEvent(parsed.status);
+        } catch {
+          // Ignore malformed event
+        }
+      }
+    };
+
+    window.addEventListener("storage", handleStorage);
+
+    return () => {
+      if (channel) channel.close();
+      window.removeEventListener("storage", handleStorage);
+    };
+  }, [mode]);
 
   const resetMessages = () => {
     setErrorMsg("");
@@ -108,10 +163,31 @@ export default function LoginPage({
 
       if (error) throw error;
 
-      setSuccessMsg("A password reset link has been sent to your email.");
-      setTimeout(() => setMode("signin"), 3500);
+      setResetLinkOpenedInOtherTab(false);
+      setResendCooldown(60);
+      setMode("forgot_waiting");
     } catch (err: any) {
       setErrorMsg(err.message || "Failed to send reset link.");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResendResetLink = async () => {
+    if (resendCooldown > 0 || isLoading || !forgotEmail.trim()) return;
+    resetMessages();
+    setIsLoading(true);
+    try {
+      const targetEmail = forgotEmail.trim().toLowerCase();
+      const redirectUrl = `${window.location.origin}/app`;
+      const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
+        redirectTo: redirectUrl,
+      });
+      if (error) throw error;
+      setResendCooldown(60);
+      setSuccessMsg("A new password reset link has been sent to your email.");
+    } catch (err: any) {
+      setErrorMsg(err.message || "Failed to resend reset link.");
     } finally {
       setIsLoading(false);
     }
@@ -170,17 +246,31 @@ export default function LoginPage({
               className="w-14 h-14 mx-auto object-contain mb-2 animate-fade-in drop-shadow-md"
             />
             <h1 className="text-lg sm:text-xl font-extrabold tracking-tight">
-              {mode === "forgot" ? "Account Recovery" : "Welcome to your Sanctuary"}
+              {mode === "forgot"
+                ? "Account Recovery"
+                : mode === "forgot_waiting"
+                  ? resetLinkOpenedInOtherTab
+                    ? "Waiting for Password Change"
+                    : "Check Your Inbox"
+                  : mode === "forgot_done"
+                    ? "Password Updated"
+                    : "Welcome to your Sanctuary"}
             </h1>
             <p className="text-[11px] sm:text-xs leading-snug opacity-65 mt-1 max-w-xs mx-auto">
               {mode === "forgot"
                 ? "Enter your registered email address and we will send you a password recovery link."
-                : "Sign in to synchronize your focus rituals, stepping stone tasks, and analytics across all your devices."}
+                : mode === "forgot_waiting"
+                  ? resetLinkOpenedInOtherTab
+                    ? "We detected that you opened your Pomocia recovery link. You can safely close this tab and finish resetting your password there."
+                    : `We sent a recovery link to ${forgotEmail.trim().toLowerCase()}. Open the link in your email to set a new password.`
+                  : mode === "forgot_done"
+                    ? "Your Pomocia password was changed successfully. Sign in with your new password."
+                    : "Sign in to synchronize your focus rituals, stepping stone tasks, and analytics across all your devices."}
             </p>
           </div>
 
           {/* Tabbed Toggle: Log in / Create Account */}
-          {mode !== "forgot" && (
+          {mode === "signin" && (
             <div
               role="tablist"
               aria-label="Authentication mode"
@@ -254,8 +344,79 @@ export default function LoginPage({
             </div>
           )}
 
-          {/* Forms */}
-          {mode === "forgot" ? (
+          {/* Forms & Recovery Waiting Screens */}
+          {mode === "forgot_waiting" ? (
+            <div className="space-y-3.5 text-center">
+              <div
+                className={`rounded-2xl p-4 border text-left space-y-2 ${
+                  isDark
+                    ? "bg-[var(--theme-subtle-dark,#161b1a)]/90 border-white/10"
+                    : "bg-[var(--theme-subtle-light,#ebf6ef)]/80 border-black/5"
+                }`}
+              >
+                <div className="flex items-center gap-2 text-xs font-bold">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse flex-shrink-0" />
+                  <span>
+                    {resetLinkOpenedInOtherTab
+                      ? "Reset link active in another tab"
+                      : "Waiting for you to open the email link"}
+                  </span>
+                </div>
+                <p className="text-[11px] opacity-70 leading-relaxed">
+                  {resetLinkOpenedInOtherTab
+                    ? "You can close this tab and complete the password update on the opened page, or stay here and we will automatically update once done."
+                    : "Check your inbox (and spam folder). Once you click the link, you can safely close this screen and continue in the opened page."}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("signin");
+                    setResetLinkOpenedInOtherTab(false);
+                    resetMessages();
+                  }}
+                  className={`flex-1 py-2.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                    isDark
+                      ? "border-white/10 hover:bg-white/5 text-slate-300"
+                      : "border-black/10 hover:bg-black/5 text-slate-700"
+                  }`}
+                >
+                  Back to Sign In
+                </button>
+                <button
+                  type="button"
+                  disabled={resendCooldown > 0 || isLoading}
+                  onClick={handleResendResetLink}
+                  className="flex-1 py-2.5 rounded-xl bg-[var(--theme-accent,#ADF1DC)] text-[#002019] text-xs font-bold transition cursor-pointer shadow-sm disabled:opacity-55 disabled:cursor-not-allowed"
+                >
+                  {isLoading
+                    ? "Sending..."
+                    : resendCooldown > 0
+                      ? `Resend in ${resendCooldown}s`
+                      : "Resend Link"}
+                </button>
+              </div>
+            </div>
+          ) : mode === "forgot_done" ? (
+            <div className="space-y-3 text-center">
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.01 }}
+                whileTap={{ scale: 0.98 }}
+                onClick={() => {
+                  setEmail(forgotEmail.trim().toLowerCase());
+                  setMode("signin");
+                  resetMessages();
+                }}
+                className="w-full py-2.5 rounded-xl bg-[var(--theme-accent,#ADF1DC)] text-[#002019] text-xs font-bold transition cursor-pointer shadow-md flex items-center justify-center gap-2"
+              >
+                <img src="/login.png" alt="" className="w-3.5 h-3.5 object-contain" />
+                <span>Continue to Sign In</span>
+              </motion.button>
+            </div>
+          ) : mode === "forgot" ? (
             <form onSubmit={handleForgotPassword} className="space-y-3">
               <div className="relative">
                 <input

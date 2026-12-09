@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   BrowserRouter,
@@ -9,13 +9,23 @@ import {
   useLocation,
 } from "react-router";
 import { supabase } from "./lib/supabaseClient";
-import type { Task } from "./types/pomo";
+import {
+  saveTimerCheckpoint,
+  loadTimerCheckpoint,
+  clearTimerCheckpoint,
+  loadFocusSessions,
+  saveFocusSessions,
+  type TimerCheckpoint,
+} from "./lib/timerPersistence";
+import type { Task, FocusSessionRecord } from "./types/pomo";
+import { TIMER_CONFIGS } from "./types/pomo";
 import {
   modalBackdropVariants,
   modalDialogVariants,
 } from "./components/ui/FluidAnimations";
 import Header from "./components/Header";
-import TimerCard from "./components/TimerCard";
+import TimerCard, { type TimerRuntimeSnapshot } from "./components/TimerCard";
+import { formatDisplayTime } from "./components/timer/TimerDial";
 import TaskListCard from "./components/TaskListCard";
 import MusicPlayerCard from "./components/MusicPlayerCard";
 import NewTaskModal from "./components/NewTaskModal";
@@ -83,15 +93,33 @@ function AppRoutes() {
   const [taskCompletedSessions, setTaskCompletedSessions] = useState<number>(0);
   const [targetSessions, setTargetSessions] = useState<number>(1);
   const [tasks, setTasks] = useState<Task[]>([]);
+  const [focusSessions, setFocusSessions] = useState<FocusSessionRecord[]>([]);
   const [activeTaskId, setActiveTaskId] = useState<string | null>(null);
   const [startTimerSignal, setStartTimerSignal] = useState<number>(0);
   const [stopTimerSignal, setStopTimerSignal] = useState<number>(0);
+  const [resumeTimerSignal, setResumeTimerSignal] = useState<number>(0);
   const [stopMusicSignal, setStopMusicSignal] = useState<number>(0);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [modalInitialTitle, setModalInitialTitle] = useState<string>("");
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [isProfileOpen, setIsProfileOpen] = useState<boolean>(false);
   const [pendingSwitchTask, setPendingSwitchTask] = useState<Task | null>(null);
+
+  // Crash / Shutdown Session Recovery State
+  const [restoredCheckpoint, setRestoredCheckpoint] =
+    useState<TimerCheckpoint | null>(null);
+  const [recoveryNotice, setRecoveryNotice] = useState<TimerCheckpoint | null>(
+    null
+  );
+  const hydratedUserIdRef = useRef<string | null>(null);
+  const latestTimerSnapshotRef = useRef<TimerRuntimeSnapshot>({
+    mode: "focus",
+    timeLeft: TIMER_CONFIGS.focus.duration,
+    sessionTotalDuration: TIMER_CONFIGS.focus.duration,
+    customDuration: TIMER_CONFIGS.focus.duration,
+    hasStarted: false,
+    isRunning: false,
+  });
 
   // Reset theme to default green and clear guest session/tasks when exiting /app
   useEffect(() => {
@@ -255,6 +283,7 @@ function AppRoutes() {
     setUserId("guest");
     setUserName("Mindful Guest");
     setTasks([]);
+    setFocusSessions([]);
     setActiveTaskId(null);
     setTaskCompletedSessions(0);
     setTotalSessions(0);
@@ -264,8 +293,12 @@ function AppRoutes() {
 
   const handleLogout = async () => {
     if (userId && userId !== "guest") {
+      clearTimerCheckpoint(userId);
       await supabase.auth.signOut();
     }
+    hydratedUserIdRef.current = null;
+    setRestoredCheckpoint(null);
+    setRecoveryNotice(null);
     localStorage.removeItem("pomo_is_logged_in");
     sessionStorage.removeItem("pomo_is_logged_in");
     localStorage.removeItem("pomo_user_id");
@@ -280,6 +313,7 @@ function AppRoutes() {
     setUserId("guest");
     setUserName("Mindful Guest");
     setTasks([]);
+    setFocusSessions([]);
     setActiveTaskId(null);
     setTaskCompletedSessions(0);
     setTotalSessions(0);
@@ -490,8 +524,29 @@ function AppRoutes() {
     }
   };
 
-  const handleSessionComplete = () => {
+  const handleSessionComplete = (durationMinutes: number = 25) => {
     setTotalSessions((prev) => prev + 1);
+
+    // If user ran the Pomodoro timer without selecting a task, record it as standalone focus progress
+    if (!activeTaskId) {
+      const safeMinutes = Math.max(1, Math.round(durationMinutes));
+      const newRecord: FocusSessionRecord = {
+        id: `solo-${Date.now()}`,
+        title: `Solo Focus Session (${safeMinutes}m)`,
+        durationMinutes: safeMinutes,
+        completedAt: new Date().toLocaleDateString("en-CA"),
+        timestamp: Date.now(),
+      };
+      setFocusSessions((prev) => {
+        const next = [newRecord, ...prev];
+        if (isAuthenticated && !isGuestSession && userId && userId !== "guest") {
+          saveFocusSessions(userId, next);
+        }
+        return next;
+      });
+      return;
+    }
+
     setTaskCompletedSessions((prev) => {
       const next = prev + 1;
       if (next >= targetSessions && activeTaskId) {
@@ -503,6 +558,144 @@ function AppRoutes() {
   };
 
   const activeTask = tasks.find((t) => t.id === activeTaskId);
+
+  // 4. CRASH / SHUTDOWN SESSION RECOVERY & STANDALONE FOCUS HISTORY (Authenticated Users Only)
+  useEffect(() => {
+    if (!isAuthenticated || isGuestSession || !userId || userId === "guest") {
+      hydratedUserIdRef.current = null;
+      return;
+    }
+
+    if (hydratedUserIdRef.current === userId) return;
+    hydratedUserIdRef.current = userId;
+
+    setFocusSessions(loadFocusSessions(userId));
+
+    const saved = loadTimerCheckpoint(userId);
+    if (saved) {
+      setTotalSessions(saved.totalSessions);
+      setTaskCompletedSessions(saved.taskCompletedSessions);
+      setTargetSessions(saved.targetSessions);
+      setActiveTaskId(saved.activeTaskId);
+      latestTimerSnapshotRef.current = {
+        mode: saved.mode,
+        timeLeft: saved.timeLeft,
+        sessionTotalDuration: saved.sessionTotalDuration,
+        customDuration: saved.customDuration,
+        hasStarted: saved.hasStarted,
+        isRunning: false,
+      };
+      setRestoredCheckpoint(saved);
+      setRecoveryNotice(saved);
+    }
+  }, [isAuthenticated, isGuestSession, userId]);
+
+  const flushTimerCheckpoint = useCallback(
+    (snapshotOverride?: TimerRuntimeSnapshot) => {
+      if (
+        !isAuthenticated ||
+        isGuestSession ||
+        !userId ||
+        userId === "guest" ||
+        hydratedUserIdRef.current !== userId
+      ) {
+        return;
+      }
+
+      const snap = snapshotOverride || latestTimerSnapshotRef.current;
+      const hasProgress =
+        totalSessions > 0 ||
+        taskCompletedSessions > 0 ||
+        snap.hasStarted ||
+        Boolean(activeTaskId);
+
+      if (!hasProgress) {
+        clearTimerCheckpoint(userId);
+        return;
+      }
+
+      const currentActiveTask = tasks.find((t) => t.id === activeTaskId);
+      saveTimerCheckpoint({
+        version: 1,
+        userId,
+        mode: snap.mode,
+        timeLeft: snap.timeLeft,
+        sessionTotalDuration: snap.sessionTotalDuration,
+        customDuration: snap.customDuration,
+        hasStarted: snap.hasStarted,
+        wasRunning: snap.isRunning,
+        totalSessions,
+        taskCompletedSessions,
+        targetSessions,
+        activeTaskId,
+        activeTaskTitle: currentActiveTask?.title || null,
+        savedAt: Date.now(),
+      });
+    },
+    [
+      isAuthenticated,
+      isGuestSession,
+      userId,
+      totalSessions,
+      taskCompletedSessions,
+      targetSessions,
+      activeTaskId,
+      tasks,
+    ]
+  );
+
+  const handleTimerSnapshotChange = useCallback(
+    (snapshot: TimerRuntimeSnapshot) => {
+      latestTimerSnapshotRef.current = snapshot;
+      flushTimerCheckpoint(snapshot);
+    },
+    [flushTimerCheckpoint]
+  );
+
+  // Sync checkpoint whenever session counters or active task change
+  useEffect(() => {
+    flushTimerCheckpoint();
+  }, [flushTimerCheckpoint]);
+
+  // Synchronous flush on OS shutdown / browser close / tab hide
+  useEffect(() => {
+    const handleEmergencyFlush = () => {
+      flushTimerCheckpoint();
+    };
+    const handleVisibilityFlush = () => {
+      if (document.visibilityState === "hidden") {
+        flushTimerCheckpoint();
+      }
+    };
+
+    window.addEventListener("beforeunload", handleEmergencyFlush);
+    window.addEventListener("pagehide", handleEmergencyFlush);
+    document.addEventListener("visibilitychange", handleVisibilityFlush);
+
+    return () => {
+      window.removeEventListener("beforeunload", handleEmergencyFlush);
+      window.removeEventListener("pagehide", handleEmergencyFlush);
+      document.removeEventListener("visibilitychange", handleVisibilityFlush);
+    };
+  }, [flushTimerCheckpoint]);
+
+  const handleResumeRecoveredSession = () => {
+    setRecoveryNotice(null);
+    setResumeTimerSignal((prev) => prev + 1);
+  };
+
+  const handleDiscardRecoveredSession = () => {
+    if (userId && userId !== "guest") {
+      clearTimerCheckpoint(userId);
+    }
+    setRecoveryNotice(null);
+    setRestoredCheckpoint(null);
+    setActiveTaskId(null);
+    setTaskCompletedSessions(0);
+    setTargetSessions(1);
+    setTotalSessions(0);
+    setStopTimerSignal((prev) => prev + 1);
+  };
 
   if (isPasswordRecovery) {
     return (
@@ -573,6 +766,9 @@ function AppRoutes() {
               }
               startTimerSignal={startTimerSignal}
               stopTimerSignal={stopTimerSignal}
+              resumeTimerSignal={resumeTimerSignal}
+              restoredCheckpoint={restoredCheckpoint}
+              onTimerSnapshotChange={handleTimerSnapshotChange}
               onSessionComplete={handleSessionComplete}
               onTimerFinish={() => setStopMusicSignal((prev) => prev + 1)}
               onSelectSessions={(sessions) => {
@@ -627,10 +823,137 @@ function AppRoutes() {
         isOpen={isProfileOpen}
         onClose={() => setIsProfileOpen(false)}
         tasks={tasks}
+        focusSessions={focusSessions}
         completedSessions={totalSessions}
         onLogout={handleLogout}
         isGuest={isGuestUser}
       />
+
+      {/* Session Crash / Shutdown Recovery Modal */}
+      <AnimatePresence>
+        {recoveryNotice && (
+          <motion.div
+            variants={modalBackdropVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            onClick={() => setRecoveryNotice(null)}
+            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <motion.div
+              variants={modalDialogVariants}
+              initial="hidden"
+              animate="visible"
+              exit="exit"
+              onClick={(e) => e.stopPropagation()}
+              className={`w-full max-w-sm rounded-3xl p-6 sm:p-7 border shadow-2xl relative text-center flex flex-col items-center transition-colors ${
+                isDark
+                  ? "bg-[var(--theme-card-dark,#1f2725)] border-white/10 text-[#e8f3ec]"
+                  : "bg-[var(--theme-card-light,#ffffff)] border-black/5 text-[#141e19]"
+              }`}
+            >
+              <motion.div
+                initial={{ scale: 0.7, rotate: -10 }}
+                animate={{ scale: 1, rotate: 0 }}
+                transition={{ type: "spring", stiffness: 450, damping: 16 }}
+                className="w-16 h-16 rounded-2xl bg-[var(--theme-accent,#adf1dc)]/20 flex items-center justify-center p-2 mb-4"
+              >
+                <img
+                  src="/logo.png"
+                  alt="Pomocia"
+                  className="w-full h-full object-contain drop-shadow-sm"
+                />
+              </motion.div>
+
+              <h2 className="text-lg sm:text-xl font-extrabold tracking-tight mb-1.5">
+                Session Restored
+              </h2>
+
+              <p className="text-xs sm:text-sm opacity-75 mb-4 leading-relaxed">
+                We safely recovered your focus progress from before your last
+                session closed.
+              </p>
+
+              <div
+                className={`w-full rounded-2xl p-3 mb-5 border text-left space-y-1.5 text-xs ${
+                  isDark
+                    ? "bg-[var(--theme-subtle-dark,#161b1a)] border-white/10"
+                    : "bg-[var(--theme-subtle-light,#ebf6ef)] border-black/5"
+                }`}
+              >
+                {recoveryNotice.activeTaskTitle && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="opacity-65">Active Task</span>
+                    <span className="font-bold truncate max-w-[180px]">
+                      {recoveryNotice.activeTaskTitle}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="opacity-65">Sessions Completed</span>
+                  <span className="font-bold">
+                    {recoveryNotice.taskCompletedSessions} of{" "}
+                    {recoveryNotice.targetSessions}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="opacity-65">Time Remaining</span>
+                  <span className="font-bold font-mono">
+                    {formatDisplayTime(recoveryNotice.timeLeft)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="w-full flex flex-col gap-2">
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.96 }}
+                  onClick={handleResumeRecoveredSession}
+                  className="w-full h-11 rounded-2xl bg-[var(--theme-accent,#adf1dc)] text-[#002019] font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 transition shadow-md shadow-[var(--theme-accent,#adf1dc)]/25 cursor-pointer select-none"
+                >
+                  <img
+                    src="/play_arrow.png"
+                    alt=""
+                    className="w-4 h-4 object-contain"
+                  />
+                  <span>Resume Timer</span>
+                </motion.button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.02 }}
+                    whileTap={{ scale: 0.96 }}
+                    onClick={() => setRecoveryNotice(null)}
+                    className={`h-10 rounded-2xl font-bold text-xs border flex items-center justify-center transition cursor-pointer select-none ${
+                      isDark
+                        ? "bg-[var(--theme-subtle-dark,#161b1a)] border-white/10 text-[#e8f3ec] hover:bg-white/10"
+                        : "bg-[var(--theme-subtle-light,#ebf6ef)] border-black/10 text-[#141e19] hover:bg-[var(--theme-hover-light,#dfeee5)]"
+                    }`}
+                  >
+                    Keep Paused
+                  </motion.button>
+
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.02 }}
+                    whileTap={{ scale: 0.96 }}
+                    onClick={handleDiscardRecoveredSession}
+                    className={`h-10 rounded-2xl font-bold text-xs border flex items-center justify-center transition cursor-pointer select-none ${
+                      isDark
+                        ? "border-red-500/30 text-red-300 hover:bg-red-500/15"
+                        : "border-red-200 text-red-600 hover:bg-red-50"
+                    }`}
+                  >
+                    Start Fresh
+                  </motion.button>
+                </div>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Switch Ongoing Task Validation Modal */}
       <AnimatePresence>

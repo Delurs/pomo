@@ -1,10 +1,20 @@
 import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { type TimerMode, TIMER_CONFIGS } from "../types/pomo";
+import type { TimerCheckpoint } from "../lib/timerPersistence";
 import { timerAudio } from "./timer/timerAudio";
 import TimerDial, { formatDisplayTime } from "./timer/TimerDial";
 import ManualTimerModal from "./timer/ManualTimerModal";
 import TimesUpModal from "./timer/TimesUpModal";
+
+export interface TimerRuntimeSnapshot {
+  mode: TimerMode;
+  timeLeft: number;
+  sessionTotalDuration: number;
+  customDuration: number;
+  hasStarted: boolean;
+  isRunning: boolean;
+}
 
 interface TimerCardProps {
   isDark: boolean;
@@ -13,7 +23,10 @@ interface TimerCardProps {
   activeTaskTitle?: string;
   startTimerSignal?: number;
   stopTimerSignal?: number;
-  onSessionComplete: () => void;
+  resumeTimerSignal?: number;
+  restoredCheckpoint?: TimerCheckpoint | null;
+  onTimerSnapshotChange?: (snapshot: TimerRuntimeSnapshot) => void;
+  onSessionComplete: (durationMinutes?: number) => void;
   onSelectSessions?: (sessions: number) => void;
   onTimerFinish?: () => void;
 }
@@ -25,6 +38,9 @@ export default function TimerCard({
   activeTaskTitle,
   startTimerSignal = 0,
   stopTimerSignal = 0,
+  resumeTimerSignal = 0,
+  restoredCheckpoint = null,
+  onTimerSnapshotChange,
   onSessionComplete,
   onSelectSessions,
   onTimerFinish,
@@ -48,6 +64,53 @@ export default function TimerCard({
 
   // Wall-clock deadline reference so background tabs never lag behind real time
   const endTimeRef = useRef<number | null>(null);
+  const appliedCheckpointTimestampRef = useRef<number | null>(null);
+
+  // Hydrate timer state from a crash/shutdown recovery checkpoint (safely paused)
+  useEffect(() => {
+    if (
+      restoredCheckpoint &&
+      appliedCheckpointTimestampRef.current !== restoredCheckpoint.savedAt
+    ) {
+      appliedCheckpointTimestampRef.current = restoredCheckpoint.savedAt;
+      endTimeRef.current = null;
+      setIsRunning(false);
+      setMode(restoredCheckpoint.mode);
+      setTimeLeft(restoredCheckpoint.timeLeft);
+      setSessionTotalDuration(restoredCheckpoint.sessionTotalDuration);
+      setCustomDuration(restoredCheckpoint.customDuration);
+      setHasStarted(restoredCheckpoint.hasStarted);
+    }
+  }, [restoredCheckpoint]);
+
+  // Emit runtime snapshot upward for crash-safe persistence
+  useEffect(() => {
+    onTimerSnapshotChange?.({
+      mode,
+      timeLeft,
+      sessionTotalDuration,
+      customDuration,
+      hasStarted,
+      isRunning,
+    });
+  }, [
+    mode,
+    timeLeft,
+    sessionTotalDuration,
+    customDuration,
+    hasStarted,
+    isRunning,
+    onTimerSnapshotChange,
+  ]);
+
+  // Resume restored timer signal (picks up from exact saved timeLeft)
+  useEffect(() => {
+    if (resumeTimerSignal > 0 && timeLeft > 0) {
+      endTimeRef.current = Date.now() + timeLeft * 1000;
+      setHasStarted(true);
+      setIsRunning(true);
+    }
+  }, [resumeTimerSignal]);
 
   // Start task signal
   useEffect(() => {
@@ -124,7 +187,7 @@ export default function TimerCard({
     setHasStarted(false);
 
     if (mode === "focus" || mode === "custom") {
-      onSessionComplete();
+      onSessionComplete(Math.max(1, Math.round(sessionTotalDuration / 60)));
       switchTimerMode("short");
     } else {
       switchTimerMode("focus");
@@ -215,12 +278,12 @@ export default function TimerCard({
                   targetSessions > 1 ? "s" : ""
                 }! Take a well-deserved rest.`
           );
-          onSessionComplete();
+          onSessionComplete(Math.max(1, Math.round(sessionTotalDuration / 60)));
           switchTimerMode("focus");
         } else {
           setTimesUpModalTitle("Time's up!");
           setTimesUpModalSubtitle("Focus session completed! Time for a 5-minute break.");
-          onSessionComplete();
+          onSessionComplete(Math.max(1, Math.round(sessionTotalDuration / 60)));
           switchTimerMode("short");
         }
       } else {

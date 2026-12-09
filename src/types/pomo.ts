@@ -7,7 +7,7 @@ export interface Subtask {
 export interface Task {
     id: string;
     title: string;
-    category: "reading" | "writing" | "coding" | "creative" | "wellbeing" | "chores";
+    category: "reading" | "writing" | "coding" | "creative" | "wellbeing" | "chores" | "focus";
     sprouts: number;
     priority: "flow" | "focus" | "later";
     subtasks: Subtask[];
@@ -17,6 +17,14 @@ export interface Task {
     notified?: boolean; // Tracks if browser notification already fired
     reminderDate?: string;
     reminderTime?: string;
+}
+
+export interface FocusSessionRecord {
+    id: string;
+    title: string;
+    durationMinutes: number;
+    completedAt: string; // "YYYY-MM-DD"
+    timestamp: number;
 }
 
 export type TimerMode = "focus" | "short" | "long" | "custom";
@@ -45,6 +53,7 @@ export const CATEGORY_META: Record<
     creative: { label: "Creative", color: "#F472B6", emoji: "🎨", iconSrc: "/art.png" },
     wellbeing: { label: "Well-being", color: "#A855F7", emoji: "🌿", iconSrc: "/fern.png" },
     chores: { label: "Chores", color: "#FBBF24", emoji: "🧹", iconSrc: "/broom.png" },
+    focus: { label: "Solo Focus", color: "#10B981", emoji: "⏱️", iconSrc: "/Timer.png" },
 };
 
 export interface CategoryOption {
@@ -57,7 +66,9 @@ export interface CategoryOption {
 
 export const CATEGORY_LIST: CategoryOption[] = (
     Object.keys(CATEGORY_META) as Task["category"][]
-).map((key) => ({
+)
+    .filter((key) => key !== "focus")
+    .map((key) => ({
     id: key,
     name: CATEGORY_META[key].label,
     icon: CATEGORY_META[key].iconSrc,

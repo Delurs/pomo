@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "motion/react";
-import { type Task } from "../types/pomo";
+import { type Task, type FocusSessionRecord } from "../types/pomo";
 import LogoutConfirmModal from "./profile/LogoutConfirmModal";
 import PasswordChangeDrawer from "./profile/PasswordChangeDrawer";
 import CategoryPieChart from "./profile/CategoryPieChart";
@@ -13,6 +13,7 @@ export interface ProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
   tasks: Task[];
+  focusSessions?: FocusSessionRecord[];
   completedSessions?: number;
   onLogout?: () => void;
   isGuest?: boolean;
@@ -25,6 +26,7 @@ export default function ProfileModal({
   isOpen,
   onClose,
   tasks,
+  focusSessions = [],
   onLogout,
   isGuest: isGuestProp,
 }: ProfileModalProps) {
@@ -92,10 +94,23 @@ export default function ProfileModal({
     }
   };
 
-  // Filter tasks based on day, week, or month
+  // Filter tasks + standalone timer-only focus sessions based on day, week, or month
   const todayStr = currentTime.toLocaleDateString("en-CA");
 
-  const filteredTasks = tasks.filter((task) => {
+  const soloFocusAsTasks: Task[] = focusSessions.map((session) => ({
+    id: session.id,
+    title: session.title,
+    category: "focus",
+    sprouts: 1,
+    priority: "flow",
+    subtasks: [],
+    completed: true,
+    createdAt: session.completedAt || todayStr,
+  }));
+
+  const analyticsItems: Task[] = [...tasks, ...soloFocusAsTasks];
+
+  const filteredTasks = analyticsItems.filter((task) => {
     const taskDateStr = task.createdAt || todayStr;
     const [y, m, d] = taskDateStr.split("-").map(Number);
     const taskDate = new Date(y, m - 1, d);
@@ -129,17 +144,21 @@ export default function ProfileModal({
   });
 
   const displayedTasks = selectedDateStr
-    ? tasks.filter(
+    ? analyticsItems.filter(
         (t) => (t.createdAt || todayStr) === selectedDateStr || t.reminderDate === selectedDateStr
       )
     : filteredTasks;
 
   const totalTasksFinished = tasks.filter((t) => t.completed).length;
+  const totalSoloFocusMinutes = focusSessions.reduce(
+    (sum, s) => sum + (s.durationMinutes || 0),
+    0
+  );
   const filteredCompleted = filteredTasks.filter((t) => t.completed).length;
   const completedFilteredTasks = filteredTasks.filter((t) => t.completed);
 
-  // Tasks mapped by date string "YYYY-MM-DD" for calendar dots
-  const tasksByDate = tasks.reduce((acc, t) => {
+  // Tasks & standalone focus sessions mapped by date string "YYYY-MM-DD" for calendar dots
+  const tasksByDate = analyticsItems.reduce((acc, t) => {
     if (t.createdAt) acc[t.createdAt] = (acc[t.createdAt] || 0) + 1;
     if (t.reminderDate && t.reminderDate !== t.createdAt) {
       acc[t.reminderDate] = (acc[t.reminderDate] || 0) + 1;
@@ -305,14 +324,30 @@ export default function ProfileModal({
           />
         </div>
 
-        {/* Task Metrics */}
-        <div className="grid grid-cols-2 gap-3 mb-6">
+        {/* Task & Focus Metrics */}
+        <div className="grid grid-cols-3 gap-3 mb-6">
           <div
             className={`p-3.5 rounded-2xl border text-center ${
               isDark ? "bg-[var(--theme-subtle-dark,#161b1a)] border-white/5" : "bg-[var(--theme-bg-light,#f1fcf4)] border-black/5"
             }`}
           >
-            <div className="text-xs opacity-60 font-medium mb-1">Total Tasks Finished</div>
+            <div className="text-[11px] sm:text-xs opacity-60 font-medium mb-1">Solo Focus</div>
+            <div className="text-2xl font-black text-[var(--theme-deep,#256959)] dark:text-[var(--theme-accent,#adf1dc)]">
+              {focusSessions.length}
+            </div>
+            {totalSoloFocusMinutes > 0 && (
+              <div className="text-[10px] opacity-55 font-semibold mt-0.5">
+                {totalSoloFocusMinutes}m focused
+              </div>
+            )}
+          </div>
+
+          <div
+            className={`p-3.5 rounded-2xl border text-center ${
+              isDark ? "bg-[var(--theme-subtle-dark,#161b1a)] border-white/5" : "bg-[var(--theme-bg-light,#f1fcf4)] border-black/5"
+            }`}
+          >
+            <div className="text-[11px] sm:text-xs opacity-60 font-medium mb-1">Tasks Finished</div>
             <div className="text-2xl font-black text-[var(--theme-deep,#256959)] dark:text-[var(--theme-accent,#adf1dc)]">
               {totalTasksFinished}
             </div>
@@ -323,7 +358,7 @@ export default function ProfileModal({
               isDark ? "bg-[var(--theme-subtle-dark,#161b1a)] border-white/5" : "bg-[var(--theme-bg-light,#f1fcf4)] border-black/5"
             }`}
           >
-            <div className="text-xs opacity-60 font-medium mb-1">Total Tasks</div>
+            <div className="text-[11px] sm:text-xs opacity-60 font-medium mb-1">Total Tasks</div>
             <div className="text-2xl font-black text-[var(--theme-deep,#256959)] dark:text-[var(--theme-accent,#adf1dc)]">
               {tasks.length}
             </div>

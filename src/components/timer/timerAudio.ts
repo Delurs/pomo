@@ -3,52 +3,118 @@
 class TimerAudioController {
   private alarmAudio: HTMLAudioElement | null = null;
   private alarmInterval: ReturnType<typeof setInterval> | null = null;
+  private activeAudioCtx: AudioContext | null = null;
+  private isPlaying = false;
+  private playSessionId = 0;
 
   public playAlarmSound(): void {
     this.stopAlarmSound();
+    const sessionId = ++this.playSessionId;
+    this.isPlaying = true;
+
     try {
       const audio = new Audio("/alarm.mp3");
       audio.loop = true;
       this.alarmAudio = audio;
-      audio.play().catch((err) => {
-        console.warn("Could not play /alarm.mp3, falling back to Web Audio chime loop:", err);
-        this.playFallbackBeepLoop();
-      });
+
+      audio
+        .play()
+        .then(() => {
+          // If stopAlarmSound() was called before play() resolved, silence immediately
+          if (!this.isPlaying || this.playSessionId !== sessionId) {
+            audio.muted = true;
+            audio.pause();
+            audio.currentTime = 0;
+          }
+        })
+        .catch((err) => {
+          // Ignore AbortError or any rejection if alarm was already stopped/cancelled
+          if (!this.isPlaying || this.playSessionId !== sessionId) {
+            return;
+          }
+          console.warn(
+            "Could not play /alarm.mp3, falling back to Web Audio chime loop:",
+            err
+          );
+          this.playFallbackBeepLoop(sessionId);
+        });
     } catch {
-      this.playFallbackBeepLoop();
+      if (this.isPlaying && this.playSessionId === sessionId) {
+        this.playFallbackBeepLoop(sessionId);
+      }
     }
   }
 
   public stopAlarmSound(): void {
+    this.isPlaying = false;
+    this.playSessionId += 1;
+
     if (this.alarmAudio) {
+      const audio = this.alarmAudio;
+      this.alarmAudio = null;
       try {
-        this.alarmAudio.pause();
-        this.alarmAudio.currentTime = 0;
+        audio.muted = true;
+        audio.pause();
+        audio.currentTime = 0;
       } catch (e) {
         console.warn("Could not pause alarm audio:", e);
       }
-      this.alarmAudio = null;
     }
+
     if (this.alarmInterval) {
       clearInterval(this.alarmInterval);
       this.alarmInterval = null;
     }
+
+    if (this.activeAudioCtx) {
+      const ctx = this.activeAudioCtx;
+      this.activeAudioCtx = null;
+      try {
+        if (ctx.state !== "closed") {
+          ctx.close().catch(() => {});
+        }
+      } catch {
+        // Ignore AudioContext close errors
+      }
+    }
   }
 
-  private playFallbackBeepLoop(): void {
+  private playFallbackBeepLoop(sessionId: number): void {
+    if (!this.isPlaying || this.playSessionId !== sessionId) return;
+
+    if (this.alarmInterval) {
+      clearInterval(this.alarmInterval);
+      this.alarmInterval = null;
+    }
+
     this.playFallbackBeep();
     this.alarmInterval = setInterval(() => {
+      if (!this.isPlaying || this.playSessionId !== sessionId) {
+        if (this.alarmInterval) {
+          clearInterval(this.alarmInterval);
+          this.alarmInterval = null;
+        }
+        return;
+      }
       this.playFallbackBeep();
     }, 1500);
   }
 
   private playFallbackBeep(): void {
+    if (!this.isPlaying) return;
     try {
       const AudioContextClass =
         window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
       if (!AudioContextClass) return;
+
+      if (this.activeAudioCtx && this.activeAudioCtx.state !== "closed") {
+        this.activeAudioCtx.close().catch(() => {});
+      }
+
       const ctx = new AudioContextClass();
+      this.activeAudioCtx = ctx;
       const now = ctx.currentTime;
 
       const osc1 = ctx.createOscillator();

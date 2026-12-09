@@ -25,8 +25,27 @@ export default function ResetPasswordPage({
   const [successMsg, setSuccessMsg] = useState<string>("");
   const [isLoading, setIsLoading] = useState<boolean>(false);
 
+  // Notify any open Login tab that the user clicked the reset link
+  const broadcastResetStatus = (status: "opened" | "completed") => {
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        const channel = new BroadcastChannel("pomocia_password_reset");
+        channel.postMessage({ status, timestamp: Date.now() });
+        channel.close();
+      }
+      localStorage.setItem(
+        "pomocia_password_reset_event",
+        JSON.stringify({ status, timestamp: Date.now() })
+      );
+    } catch {
+      // Ignore cross-tab notification errors
+    }
+  };
+
   // Automatically read recovery tokens from URL on mount
   useEffect(() => {
+    broadcastResetStatus("opened");
+
     async function initRecovery() {
       // 1. If tokens are in hash: #access_token=...&refresh_token=...
       const hash = window.location.hash;
@@ -85,7 +104,8 @@ export default function ResetPasswordPage({
         throw error;
       }
 
-      setSuccessMsg("Password successfully updated! Entering your workplace...");
+      broadcastResetStatus("completed");
+      setSuccessMsg("Password successfully updated! Entering your sanctuary...");
       setTimeout(() => {
         onComplete();
       }, 1500);
